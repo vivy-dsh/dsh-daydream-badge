@@ -1,0 +1,10 @@
+# cordis.patch.yml — bundle overlay for dsh-daydream-badge.
+#
+# The badge is a browser-only decoration: one entry in
+# `conversation.chat.turnTail` (order 6, directly under the memory card at
+# order 5) that reports what the evolution console has to say about this
+# conversation. It reads Evolution's same-origin HTTP API and writes nothing,
+# so it contributes no route and its Host half is an empty apply.
+- insert:
+    - id: daydream-badge
+      name: dsh-daydream-badge

@@ -1,0 +1,31 @@
+{
+  "name": "dsh-daydream-badge",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "A compact card under the memory card in the chat turn tail: pending skill candidates, this conversation's last refinement, or the gate verdict for that very turn.",
+  "license": "MIT",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./src/client.js"
+  },
+  "files": [
+    "index.js",
+    "src/client.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
