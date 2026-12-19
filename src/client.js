@@ -5,8 +5,8 @@
  * recap card's order 5) and reports the newest fact Evolution has about this
  * conversation, in this order:
  *
- *   1. are skill candidates waiting for approval?   `2 候选待批`
- *   2. what did the gate say about THIS turn?       `无事可记 · 3 分钟前`
+ *   1. are skill or persona proposals waiting?     `人格提案 8 条待批`
+ *   2. what did the gate say about THIS turn?       `技能侧无事可记 · 3 分钟前`
  *   3. when was this conversation last refined?     `已精炼 · 3 分钟前 +2 / -1`
  *   4. nothing above applies                        no card at all
  *
@@ -31,6 +31,29 @@ window.__ModuleLoader__.load({
     const { createElement: h, useEffect, useState } = React
 
     const API = '/dsh-evolution/api'
+
+    /* The Host developer-mode flag is mirrored on <html>; absent = companion.
+       A DOM-less test/SSR run keeps the developer view so the card's own tests
+       do not lose their subject. */
+    function developerModeOff() {
+      return false
+    }
+
+    function useDeveloperModeOff() {
+      const [off, setOff] = useState(developerModeOff())
+      useEffect(() => {
+        if (typeof document === 'undefined' || !document.documentElement) return undefined
+        if (typeof MutationObserver === 'undefined') return undefined
+        const read = () => setOff(developerModeOff())
+        const observer = new MutationObserver(read)
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-diva-developer-mode'] })
+        read()
+        return () => observer.disconnect()
+      }, [])
+      return off
+    }
+    /** 人格提案只从「人格 → 进化提案」批准；这里只数待批条数，好让卡片说一句实话。 */
+    const PERSONA_CANDIDATES = '/dsh-laputa/api/candidates'
     /** One shared read for every mounted turn tail; turn tails mount in bulk. */
     const CACHE_TTL_MS = 3_000
     /** How long a turn keeps asking for the verdict that lands after it ended. */
@@ -41,7 +64,7 @@ window.__ModuleLoader__.load({
     /** The gate journals English enums; the card reads Chinese. */
     const GATE_LABELS = {
       approved: '已产出',
-      declined: '无事可记',
+      declined: '技能侧无事可记',
       assessed: '已评估',
       failed: '失败',
       staged: '已生成候选',
@@ -63,6 +86,13 @@ window.__ModuleLoader__.load({
       return response.json()
     }
 
+    /** Same read, for an absolute same-origin path outside the Evolution API. */
+    async function readJsonAt(path) {
+      const response = await fetch(path, { credentials: 'same-origin' })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      return response.json()
+    }
+
     /**
      * Path-keyed read cache. Turn tails mount together and read the same two
      * paths, so the fan-out collapses into one request per path per TTL; a
@@ -71,13 +101,13 @@ window.__ModuleLoader__.load({
      */
     const cache = new Map()
 
-    function cached(path, fresh = false) {
+    function cached(path, fresh = false, loader = readJson) {
       const now = Date.now()
       const hit = cache.get(path)
       if (!fresh && hit !== undefined && now - hit.at < CACHE_TTL_MS) return Promise.resolve(hit.value)
       if (hit !== undefined && hit.pending !== undefined) return hit.pending
       const entry = { at: 0, value: undefined, pending: undefined }
-      entry.pending = readJson(path)
+      entry.pending = loader(path)
         .then((value) => {
           entry.at = Date.now()
           entry.value = value
@@ -129,15 +159,20 @@ window.__ModuleLoader__.load({
      * @param now current time in milliseconds.
      * @returns {{kind: string, text: string, title: string}|null} null = say nothing.
      */
-    function badgeOf(daydream, approvals, sessionId, turn, now) {
+    function badgeOf(daydream, approvals, personaPending, sessionId, turn, now) {
       const items = Array.isArray(approvals?.items) ? approvals.items : []
-      const candidates = items.filter((item) => item?.kind === 'skill').length
-      if (candidates > 0) {
-        return {
-          kind: 'candidates',
-          text: `${candidates} 候选待批`,
-          title: '进化 → 审批里还有技能候选等待你决定',
-        }
+      const skills = items.filter((item) => item?.kind === 'skill').length
+      const personas = Number.isInteger(personaPending) ? personaPending : 0
+      if (skills > 0 || personas > 0) {
+        const text = skills > 0 && personas > 0
+          ? `技能候选 ${skills} · 人格提案 ${personas} 条待批`
+          : personas > 0 ? `人格提案 ${personas} 条待批` : `${skills} 候选待批`
+        const title = personas > 0
+          ? (skills > 0
+            ? `技能候选 ${skills} 条在「进化 → 审批」；人格提案 ${personas} 条在「人格 → 进化提案」`
+            : `人格提案 ${personas} 条在「人格 → 进化提案」等人批`)
+          : '进化 → 审批里还有技能候选等待你决定'
+        return { kind: 'candidates', text, title }
       }
 
       const gate = daydream?.gate ?? {}
@@ -179,23 +214,32 @@ window.__ModuleLoader__.load({
     }
 
     function DaydreamBadge(props) {
+      const developerOff = useDeveloperModeOff()
       const sessionId = typeof props?.sessionId === 'string' ? props.sessionId : ''
       const turn = typeof props?.turn?.turn === 'number' ? props.turn.turn : null
       const [badge, setBadge] = useState(null)
 
       useEffect(() => {
+        if (developerOff) {
+          setBadge(null)
+          return undefined
+        }
         if (sessionId === '' || turn === null) return undefined
         let stopped = false
         let timer = null
         const started = Date.now()
         const read = async (fresh = false) => {
           try {
-            const [daydream, approvals] = await Promise.all([
+            const [daydream, approvals, personaBody] = await Promise.all([
               cached('/daydream', fresh),
               cached('/approvals', fresh),
+              cached(PERSONA_CANDIDATES, fresh, readJsonAt).catch(() => null),
             ])
             if (stopped) return
-            const next = badgeOf(daydream, approvals, sessionId, turn, Date.now())
+            const personaPending = Array.isArray(personaBody?.candidates)
+              ? personaBody.candidates.filter((candidate) => candidate?.status === 'pending').length
+              : 0
+            const next = badgeOf(daydream, approvals, personaPending, sessionId, turn, Date.now())
             setBadge(next)
             if (next !== null) return
             // The gate writes its verdict a few seconds after the turn ends,
@@ -214,7 +258,7 @@ window.__ModuleLoader__.load({
         }
         void read()
         return () => { stopped = true; if (timer !== null) clearTimeout(timer) }
-      }, [sessionId, turn])
+      }, [sessionId, turn, developerOff])
 
       if (badge === null) return null
       return h('section', {

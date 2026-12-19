@@ -5,6 +5,10 @@
 
 它只说进化（Evolution）**已经发生过**的事，不写任何东西、不跳转、不点击。
 
+开发者模式关闭（`<html data-diva-developer-mode="off">`，缺省也按关闭）时，卡片不取
+进化/人格接口、不渲染；打开后恢复。桌面/打印等没有 `documentElement` 的环境保持原样。见
+[`docs/companion-developer-mode.md`](../../docs/companion-developer-mode.md)。
+
 ```
 [白日梦] 2 候选待批
 [白日梦] 已精炼 · 3 分钟前 +2 / -1
